@@ -69,6 +69,14 @@ class MainActivity : Activity() {
     @Volatile private var rotation = 0 // quarter turns clockwise
     private var rotPixels = IntArray(0)
     private var vcClaimed = false
+
+    // capture
+    @Volatile private var photoRequested = false
+    @Volatile private var snapRaw: ShortArray? = null
+    @Volatile private var recorder: Recorder? = null
+    private var recFile: java.io.File? = null
+    private var recBitmap: Bitmap? = null
+    private lateinit var btnRec: Button
     @Volatile private var framesReceived = 0L
     @Volatile private var lastFrameBytes = 0
     private var receiversRegistered = false
@@ -111,6 +119,12 @@ class MainActivity : Activity() {
             rotation = (rotation + 1) % 4
             getPreferences(MODE_PRIVATE).edit().putInt("rotation", rotation).apply()
         }
+        findViewById<Button>(R.id.btnPhoto).setOnClickListener {
+            photoRequested = true
+            status("capturing…")
+        }
+        btnRec = findViewById(R.id.btnRec)
+        btnRec.setOnClickListener { toggleRecording() }
         btnUnit.setOnClickListener {
             fahrenheit = !fahrenheit
             btnUnit.setText(if (fahrenheit) R.string.unit_f else R.string.unit_c)
@@ -149,6 +163,8 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         mainHandler.removeCallbacks(watchdog)
+        recorder?.let { r -> recorder = null; Thread { r.stop() }.start() }
+        runOnUiThread { btnRec.setText(R.string.rec) }
         stopAll()
         if (receiversRegistered) {
             unregisterReceiver(usbReceiver)
@@ -510,6 +526,9 @@ class MainActivity : Activity() {
             pixels[i] = palette[((v - mn) * 255 / span).coerceIn(0, 255)]
         }
         val center = frameU16[offset + (rows / 2) * w + w / 2].toInt() and 0xFFFF
+        if (photoRequested) {
+            snapRaw = frameU16.copyOfRange(offset, offset + w * rows)
+        }
         drawMarker(minI % w, minI / w, w, rows, 0xFF40A0FF.toInt())
         drawMarker(maxI % w, maxI / w, w, rows, 0xFFFF4040.toInt())
         drawMarker(w / 2, rows / 2, w, rows, 0xFFFFFFFF.toInt())
@@ -594,6 +613,29 @@ class MainActivity : Activity() {
             }
             src = rotPixels
         }
+
+        // recording: feed the rotated frame to the encoder (worker thread)
+        recorder?.let { rec ->
+            if (rec.running) {
+                var rb = recBitmap
+                if (rb == null || rb.width != dw || rb.height != dh) {
+                    rb = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888)
+                    recBitmap = rb
+                }
+                rb.setPixels(src, 0, dw, 0, 0, dw, dh)
+                rec.encodeFrame(rb)
+            }
+        }
+
+        // photo: save a copy of exactly what is displayed + the raw counts
+        if (photoRequested) {
+            photoRequested = false
+            val copy = src.copyOf(dw * dh)
+            val raw = snapRaw
+            snapRaw = null
+            Thread { savePhoto(copy, dw, dh, raw) }.start()
+        }
+
         runOnUiThread {
             if (bitmap.width != dw || bitmap.height != dh) {
                 bitmap = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888)
@@ -621,6 +663,103 @@ class MainActivity : Activity() {
 
     private fun status(msg: String) {
         runOnUiThread { statusText.text = msg }
+    }
+
+    private fun timestampName(): String =
+        "HT203U_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+
+    private fun toggleRecording() {
+        val rec = recorder
+        if (rec == null) {
+            // record at 4x the current rotated display size
+            val dw = if (rotation % 2 == 1) Xtherm.HEIGHT else Xtherm.WIDTH
+            val dh = if (rotation % 2 == 1) Xtherm.WIDTH else Xtherm.HEIGHT
+            try {
+                val f = java.io.File(cacheDir, timestampName() + ".mp4")
+                recFile = f
+                recorder = Recorder(dw * 4, dh * 4, 25, f, ::dlog)
+                runOnUiThread { btnRec.setText(R.string.rec_stop) }
+                status("recording…")
+            } catch (t: Throwable) {
+                dlog("recorder start failed: $t")
+                status("recording failed to start: ${t.message}")
+            }
+        } else {
+            recorder = null
+            runOnUiThread { btnRec.setText(R.string.rec) }
+            val src = recFile ?: return
+            Thread {
+                val ok = rec.stop()
+                if (ok && src.length() > 0) {
+                    val uri = insertMedia(
+                        android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        src.name, "video/mp4", "Movies/HT203U")
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            src.inputStream().use { it.copyTo(out) }
+                        }
+                        status("video saved to Movies/HT203U/${src.name}")
+                    } else status("video save failed (MediaStore)")
+                } else status("recording produced no data")
+                src.delete()
+            }.start()
+        }
+    }
+
+    private fun insertMedia(
+        collection: android.net.Uri, name: String, mime: String, relPath: String
+    ): android.net.Uri? {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            }
+        }
+        return try {
+            contentResolver.insert(collection, values)
+        } catch (t: Throwable) {
+            dlog("MediaStore insert failed: $t"); null
+        }
+    }
+
+    private fun savePhoto(px: IntArray, w: Int, h: Int, raw: ShortArray?) {
+        val name = timestampName()
+        try {
+            val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            val big = Bitmap.createScaledBitmap(bmp, w * 4, h * 4, true)
+            val uri = insertMedia(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "$name.png", "image/png", "Pictures/HT203U")
+            if (uri != null) {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    big.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+            }
+            var rawMsg = ""
+            if (raw != null && Build.VERSION.SDK_INT >= 29) {
+                val ruri = insertMedia(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "$name.raw", "application/octet-stream", "Download/HT203U")
+                if (ruri != null) {
+                    contentResolver.openOutputStream(ruri)?.use { out ->
+                        val bytes = ByteArray(raw.size * 2)
+                        for (i in raw.indices) {
+                            bytes[i * 2] = (raw[i].toInt() and 0xFF).toByte()
+                            bytes[i * 2 + 1] = ((raw[i].toInt() shr 8) and 0xFF).toByte()
+                        }
+                        out.write(bytes)
+                    }
+                    rawMsg = " + raw counts to Download/HT203U"
+                }
+            }
+            dlog("photo saved: $name.png$rawMsg")
+            status("saved $name.png (Pictures/HT203U)$rawMsg")
+        } catch (t: Throwable) {
+            dlog("photo save failed: $t")
+            status("photo save failed: ${t.message}")
+        }
     }
 
     private fun showLog() {
