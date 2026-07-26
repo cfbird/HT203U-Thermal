@@ -1,6 +1,6 @@
 # HT203U Thermal
 
-Native Android app for the Vevor/Hti **HT-203U** USB-C thermal camera with real radiometric readout — built by reverse-engineering the module live, since the stock apps only show colorized video.
+Native Android app for the Vevor/Hti **HT-203U** USB-C thermal camera with real, calibrated temperature readout — built by reverse-engineering the module live, since the stock apps only show colorized video. Under 1 MB, no native code, no third-party camera libraries.
 
 ## The big finding
 
@@ -17,12 +17,25 @@ The interesting mode is uncompressed **256×392 @ 25 fps** (200,704 B/frame), a 
 
 | Rows | Content |
 |---|---|
-| 0–191 | **Raw thermal counts**, u16 LE (~5000–5500 at room temp; drifts with FPA until FFC) |
+| 0–191 | **Raw thermal counts**, u16 LE (uncompensated; drifts with FPA until FFC) |
 | 192–195 | Config/state block (contains sensor dims 256/192, FPA-tracking values; partially decoded) |
 | 196–387 | Camera-rendered display image as YUY2 (chroma byte pinned to 0x80) |
 | 388–391 | **Telemetry block**: magic `ffff eeee`, then device-computed max/min/avg raw values |
 
-Raw-count → °C scale is not yet fitted (needs a two-point ice/boiling water reference — next session). The raw block is identified at runtime by chroma signature (display block has every odd byte = 0x80).
+The raw block is identified at runtime by chroma signature (the display block has every odd byte = 0x80).
+
+### Temperature calibration
+
+Two-point empirical fit (2026-07-26), references measured with a kitchen thermometer:
+
+- Ice-water slurry, 3.9 °C → raw **4405**
+- Rolling boil, ~100 °C → raw **6979**
+
+```
+T(°C) = (raw − 4405) × 0.0373349 + 3.9        (≈ 26.8 counts/°C)
+```
+
+Independent validation on anchors not used in the fit: palm skin → 32.5 °C (expected 32–34), indoor ambient → 25.2 °C (July, plausible). **Caveat:** absolute offset can drift a few °C across power cycles and during warm-up because FFC (shutter flat-field correction) can't be triggered yet — that lives in the vendor XU and is the current reverse-engineering target.
 
 ### Why the usual Android UVC libraries fail
 
@@ -30,13 +43,15 @@ libuvc-based libraries (saki/UVCCamera forks, UVCAndroid) fail negotiation on th
 
 1. Claim the VS interface, PROBE/COMMIT via `controlTransfer` (probe response: `dwMaxVideoFrameSize=200704`, `dwMaxPayloadTransferSize=12288`, `bmFramingInfo=0x03`)
 2. Read the bulk endpoint, reassemble payloads by header FID/EOF bits
-3. No native code, no NDK — the APK is under 1 MB
 
-## App features (current)
+## App features
 
-- Live raw-thermal display, ironbow palette, auto-exposure, min/max/center markers
-- Raw counts shown for ▼/⌖/▲ (°C pending scale calibration)
-- **Rotate** (90° steps, persisted), **Probe XU** (read-only walk of the 15 vendor controls), **Dump meta** (hex-dumps rows 192–195/388–391 + frame stats), **Log** (in-app trace + logcat with share/copy)
+- Live thermal display, ironbow palette, auto-exposure, min/max/center markers
+- **Calibrated °C/°F** readout for min/center/max (+ raw center count in the status line)
+- **Photo**: 4× PNG to `Pictures/HT203U` + raw u16 frame to `Download/HT203U` (`.raw`, 256×192 LE — great for offline analysis)
+- **Video**: H.264 MP4 recording of the live view to `Movies/HT203U`
+- **Rotate** (90° steps, persisted) + free screen orientation
+- Debug tooling: **Probe XU** (read-only walk of the 15 vendor controls), **Dump meta** (hex of config/telemetry rows + frame stats), **Log** (in-app trace + logcat, share/copy)
 - Mode auto-cycling if a stream mode delivers no frames
 - Runtime CAMERA permission (Android 10+ silently denies USB access to video-class devices without it) + standard USB permission dialog (GrapheneOS-friendly)
 
@@ -53,13 +68,13 @@ Or build locally: Gradle 8.9, JDK 17, Android SDK 34 — `gradle assembleDebug`.
 - Allow USB peripherals: Settings → USB-C port ("Allow new USB peripherals when unlocked")
 - Grant Camera permission on first launch, then accept the USB dialog after plugging in
 
-## TODO / next session
+## TODO
 
-- Fit raw→°C linear scale from two reference temperatures (ice water / boiling water)
-- Map the XU controls (FFC/shutter trigger first — needed to stop raw drift; possibly a factory-calibrated temperature mode)
-- Finish decoding config rows 192–193 and telemetry row 388 (min/max/avg indices)
-- Tap-to-measure spot meter, palettes, capture
+- Map the XU controls (FFC/shutter trigger first — kills the offset drift; possibly a factory-calibrated temperature mode)
+- Finish decoding config rows 192–193 and telemetry row 388 (FPA temp → automatic offset compensation)
+- Tap-to-measure spot meter, palettes, emissivity setting
+- In-app recalibration UI (single-point offset touch-up against a known reference)
 
 ## Credits / license
 
-UVC access is original code on Android's USB host API. The Xtherm calibration math in `Xtherm.kt` (kept for genuine Xtherm-family devices) is ported from [stawel/ht301_hacklib](https://github.com/stawel/ht301_hacklib) (GPL-3.0); this project is **GPL-3.0**.
+UVC access and radiometry are original code on Android's USB host API. The Xtherm calibration math in `Xtherm.kt` (kept for genuine Xtherm-family devices) is ported from [stawel/ht301_hacklib](https://github.com/stawel/ht301_hacklib) (GPL-3.0); this project is **GPL-3.0**.
