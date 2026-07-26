@@ -510,6 +510,14 @@ class MainActivity : Activity() {
         )
     }
 
+    /**
+     * HIK raw counts -> °C. Two-point fit (2026-07-26): ice-water slurry 3.9°C
+     * @ raw 4405 and rolling boil 100°C @ raw 6979 -> 26.8 counts/°C.
+     * Validated: palm 32.5°C, ambient 25.2°C. Offset may drift a few °C between
+     * power cycles until FFC control is mapped.
+     */
+    private fun hikToC(v: Int): Float = ((v - 4405) * 0.0373349 + 3.9).toFloat()
+
     private fun renderHikRaw(offset: Int) {
         val w = Xtherm.WIDTH
         val rows = Xtherm.HEIGHT
@@ -533,8 +541,8 @@ class MainActivity : Activity() {
         drawMarker(maxI % w, maxI / w, w, rows, 0xFFFF4040.toInt())
         drawMarker(w / 2, rows / 2, w, rows, 0xFFFFFFFF.toInt())
         show(
-            "raw thermal (HIK) · frame $framesReceived · scale not yet calibrated",
-            "▼$mn  ⌖$center  ▲$mx (raw counts)",
+            "thermal (HIK, 2-pt cal) · frame $framesReceived · ⌖raw $center",
+            "▼%s  ⌖%s  ▲%s".format(fmt(hikToC(mn)), fmt(hikToC(center)), fmt(hikToC(mx))),
             w, rows
         )
     }
