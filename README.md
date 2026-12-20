@@ -19,10 +19,16 @@ The interesting mode is uncompressed **256×392 @ 25 fps** (200,704 B/frame), a 
 |---|---|
 | 0–191 | **Raw thermal counts**, u16 LE (uncompensated; drifts with FPA until FFC) |
 | 192–195 | Config/state block (contains sensor dims 256/192, FPA-tracking values; partially decoded) |
-| 196–387 | Camera-rendered display image as YUY2 (chroma byte pinned to 0x80) |
+| 196–387 | Camera-rendered **false-color** preview, still packed as YUY2 |
 | 388–391 | **Telemetry block**: magic `ffff eeee`, then device-computed max/min/avg raw values |
 
-The raw block is identified at runtime by chroma signature (the display block has every odd byte = 0x80).
+A live frame (bcdDevice 4.09) confirmed this stacking. Rows 0–191 were raw counts in a narrow band (about 5037–5297 for an indoor scene). Row 192 contains the sensor size as `00c0 0100` (192, 256). Row 388 starts at column 0 with `ffff eeee`. The preview is not gray: its chroma bytes take on many values (174 distinct high bytes in that frame), which is the ironbow/false-color image the camera composites.
+
+Early firmware notes described the preview as YUY2 with every chroma byte pinned to `0x80`. That is true only for a gray preview. On this unit the color preview made that test fail, so the picture showed up as 256×392 video and the app reported that no thermal data was recognized. `HikFrame.kt` now accepts the block when any of these hold:
+
+1. One 192-row block has its high byte pinned to `0x80` and the other does not (gray preview).
+2. Row 388 starts with `ffff eeee` (raw block is rows 0–191).
+3. One block's high byte takes only a few values and the other takes many (raw counts sit in a narrow band; the color preview does not).
 
 ### Temperature calibration
 
@@ -46,22 +52,50 @@ libuvc-based libraries (saki/UVCCamera forks, UVCAndroid) fail negotiation on th
 
 ## App features
 
-- Live thermal display, ironbow palette, auto-exposure, min/max/center markers
-- **Calibrated °C/°F** readout for min/center/max (+ raw center count in the status line)
+- Landscape, full-screen thermal image. Readout and controls sit in a column on the right. The 256×192 frame is shown as captured, not rotated.
+- Ironbow palette on a **fixed** color scale. **−** / **+** move the minimum and maximum by one degree (remembered). **Auto** sets them from the coldest and hottest pixels across the next five frames. The scale then stays put.
+- **Calibrated °C/°F** readout for min/center/max (+ raw center count in the status line). Markers still track the scene min, max, and center.
 - **Photo**: 4× PNG to `Pictures/HT203U` + raw u16 frame to `Download/HT203U` (`.raw`, 256×192 LE — great for offline analysis)
 - **Video**: H.264 MP4 recording of the live view to `Movies/HT203U`
-- **Rotate** (90° steps, persisted) + free screen orientation
-- Debug tooling: **Probe XU** (read-only walk of the 15 vendor controls), **Dump meta** (hex of config/telemetry rows + frame stats), **Log** (in-app trace + logcat, share/copy)
+- Debug tooling: **Dump meta** (bottom of the column; hex of config/telemetry rows + frame stats), **Log** (in-app trace + logcat, share/copy). The XU walk is still in the code, but the **Probe XU** button is hidden.
 - Mode auto-cycling if a stream mode delivers no frames
 - Runtime CAMERA permission (Android 10+ silently denies USB access to video-class devices without it) + standard USB permission dialog (GrapheneOS-friendly)
 
 ## Getting the APK
 
-Every push to `main` builds via GitHub Actions and publishes to the rolling release:
+Every push to `main` builds via GitHub Actions (Temurin 17, Gradle 8.9, `gradle test`, `gradle assembleDebug`) and publishes to the rolling release of that repository:
 
 **https://github.com/cfbird/HT203U-Thermal/releases/download/latest/app-debug.apk**
 
-Or build locally: Gradle 8.9, JDK 17, Android SDK 34 — `gradle assembleDebug`.
+The debug APK is signed with the debug key, so it installs over an older debug build. Copy it to the phone and open it. The phone needs Android 7 or newer and USB host.
+
+### Build on Linux
+
+The repo has no Gradle wrapper. You need JDK 17 (a JRE is not enough), Gradle 8.9, and Android SDK platform 34 plus build-tools 34.0.0. There is no NDK and no emulator: the unit tests are plain JVM tests.
+
+```
+# local.properties is gitignored; path may be relative to the repo
+echo 'sdk.dir=linux/toolchain/sdk' > local.properties
+
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/sdk
+export PATH="$JAVA_HOME/bin:/path/to/gradle-8.9/bin:$PATH"
+
+gradle test
+gradle assembleDebug
+```
+
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. JDK 17 is Eclipse Temurin (or any full JDK 17). Platform 34 and build-tools 34.0.0 can be installed with `sdkmanager` from the Android command-line tools: `platforms;android-34` and `build-tools;34.0.0`. A checkout used for development on this machine keeps those downloads under `linux/toolchain/`, which is gitignored (about 1.2 GB).
+
+`linux/tools/` is the host-side capture used to check a frame without the phone. `uvcvideo` binds the camera, but `VIDIOC_S_FMT` for YUYV 256×392 returns EIO, so the kernel driver never delivers the stacked frame. `hikusb` disconnects that driver, claims the interfaces, PROBE/COMMITs format 1 / frame 1 (interval 400000), and writes `/tmp/hikframe_200704.bin`. It reconnects `uvcvideo` on exit. Run it only while the camera is plugged into the Linux machine, not the phone:
+
+```
+gcc -O2 -o /tmp/hikusb linux/tools/hikusb.c
+# bus path from lsusb, for example /dev/bus/usb/001/003
+/tmp/hikusb /dev/bus/usb/001/003 1
+```
+
+The probe response on this device is 34 bytes: `dwMaxVideoFrameSize=200704`, `dwMaxPayloadTransferSize=12288`. Reassembled frames are exactly 200704 bytes.
 
 ## GrapheneOS notes
 
