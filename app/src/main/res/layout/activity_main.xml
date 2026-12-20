@@ -2,90 +2,161 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
+    android:orientation="horizontal"
     android:background="#000000">
-
-    <TextView
-        android:id="@+id/statusText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:padding="8dp"
-        android:textColor="#AAAAAA"
-        android:textSize="14sp"
-        android:text="@string/waiting" />
 
     <ImageView
         android:id="@+id/thermalView"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
         android:layout_weight="1"
         android:scaleType="fitCenter"
         android:contentDescription="@string/app_name" />
 
-    <TextView
-        android:id="@+id/tempText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:padding="8dp"
-        android:gravity="center"
-        android:textColor="#FFFFFF"
-        android:textSize="18sp"
-        android:fontFamily="monospace"
-        android:text="" />
-
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+    <ScrollView
+        android:layout_width="168dp"
+        android:layout_height="match_parent"
+        android:background="#161616"
+        android:fillViewport="true"
         android:scrollbars="none">
 
-    <LinearLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:padding="4dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="6dp">
 
-        <Button
-            android:id="@+id/btnPhoto"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/photo" />
+            <TextView
+                android:id="@+id/tempText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:fontFamily="monospace"
+                android:text="" />
 
-        <Button
-            android:id="@+id/btnRec"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/rec" />
+            <TextView
+                android:id="@+id/statusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:textColor="#888888"
+                android:textSize="11sp"
+                android:text="@string/waiting" />
 
-        <Button
-            android:id="@+id/btnCalibrate"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/calibrate" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:text="@string/scale"
+                android:textColor="#AAAAAA"
+                android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnRange"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/range_normal" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
-        <Button
-            android:id="@+id/btnUnit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/unit_c" />
+                <Button
+                    android:id="@+id/btnMinMinus"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@string/minus" />
 
-        <Button
-            android:id="@+id/btnRotate"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/rotate" />
+                <TextView
+                    android:id="@+id/scaleMinText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:fontFamily="monospace" />
 
-        <Button
-            android:id="@+id/btnLog"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/log" />
-    </LinearLayout>
-    </HorizontalScrollView>
+                <Button
+                    android:id="@+id/btnMinPlus"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@string/plus" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <Button
+                    android:id="@+id/btnMaxMinus"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@string/minus" />
+
+                <TextView
+                    android:id="@+id/scaleMaxText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:fontFamily="monospace" />
+
+                <Button
+                    android:id="@+id/btnMaxPlus"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@string/plus" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnAuto"
+                style="@style/SideButton"
+                android:text="@string/auto" />
+
+            <Button
+                android:id="@+id/btnPhoto"
+                style="@style/SideButton"
+                android:text="@string/photo" />
+
+            <Button
+                android:id="@+id/btnRec"
+                style="@style/SideButton"
+                android:text="@string/rec" />
+
+            <Button
+                android:id="@+id/btnUnit"
+                style="@style/SideButton"
+                android:text="@string/unit_c" />
+
+            <Button
+                android:id="@+id/btnLog"
+                style="@style/SideButton"
+                android:text="@string/log" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/btnRange"
+                style="@style/SideButton"
+                android:text="@string/range_normal" />
+        </LinearLayout>
+    </ScrollView>
 </LinearLayout>

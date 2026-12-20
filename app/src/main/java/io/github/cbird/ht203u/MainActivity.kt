@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
@@ -47,7 +48,10 @@ class MainActivity : Activity() {
     private lateinit var thermalView: ImageView
     private lateinit var statusText: TextView
     private lateinit var tempText: TextView
+    private lateinit var scaleMinText: TextView
+    private lateinit var scaleMaxText: TextView
     private lateinit var btnUnit: Button
+    private lateinit var btnAuto: Button
 
     private var bitmap: Bitmap = Bitmap.createBitmap(Xtherm.WIDTH, Xtherm.HEIGHT, Bitmap.Config.ARGB_8888)
     private var pixels = IntArray(Xtherm.PIXELS)
@@ -66,7 +70,13 @@ class MainActivity : Activity() {
     @Volatile private var fahrenheit = false
     @Volatile private var streaming = false
     @Volatile private var dumpRequested = false
-    @Volatile private var rotation = 0 // quarter turns clockwise
+    @Volatile private var rotation = 0 // landscape: native 256×192, no quarter turns
+    @Volatile private var scaleMinC = 20f
+    @Volatile private var scaleMaxC = 40f
+    private val autoLock = Any()
+    private var autoLeft = 0
+    private var autoLo = Float.POSITIVE_INFINITY
+    private var autoHi = Float.NEGATIVE_INFINITY
     private var rotPixels = IntArray(0)
     private var vcClaimed = false
 
@@ -103,22 +113,34 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemUi()
 
         thermalView = findViewById(R.id.thermalView)
         statusText = findViewById(R.id.statusText)
         tempText = findViewById(R.id.tempText)
+        scaleMinText = findViewById(R.id.scaleMinText)
+        scaleMaxText = findViewById(R.id.scaleMaxText)
         btnUnit = findViewById(R.id.btnUnit)
 
-        findViewById<Button>(R.id.btnCalibrate).setOnClickListener { xuProbe() }
+        val prefs = getPreferences(MODE_PRIVATE)
+        scaleMinC = prefs.getFloat("scaleMinC", 20f)
+        scaleMaxC = prefs.getFloat("scaleMaxC", 40f)
+        if (scaleMaxC <= scaleMinC) {
+            scaleMinC = 20f
+            scaleMaxC = 40f
+        }
+        updateScaleLabels()
+        findViewById<Button>(R.id.btnMinMinus).setOnClickListener { nudgeScale(min = true, dir = -1) }
+        findViewById<Button>(R.id.btnMinPlus).setOnClickListener { nudgeScale(min = true, dir = 1) }
+        findViewById<Button>(R.id.btnMaxMinus).setOnClickListener { nudgeScale(min = false, dir = -1) }
+        findViewById<Button>(R.id.btnMaxPlus).setOnClickListener { nudgeScale(min = false, dir = 1) }
+        btnAuto = findViewById(R.id.btnAuto)
+        btnAuto.setOnClickListener { startAutoRange() }
+
         findViewById<Button>(R.id.btnRange).setOnClickListener {
             dumpRequested = true
         }
         findViewById<Button>(R.id.btnLog).setOnClickListener { showLog() }
-        rotation = getPreferences(MODE_PRIVATE).getInt("rotation", 1)
-        findViewById<Button>(R.id.btnRotate).setOnClickListener {
-            rotation = (rotation + 1) % 4
-            getPreferences(MODE_PRIVATE).edit().putInt("rotation", rotation).apply()
-        }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
             photoRequested = true
             status("capturing…")
@@ -128,8 +150,100 @@ class MainActivity : Activity() {
         btnUnit.setOnClickListener {
             fahrenheit = !fahrenheit
             btnUnit.setText(if (fahrenheit) R.string.unit_f else R.string.unit_c)
+            updateScaleLabels()
         }
         statusText.setOnClickListener { scanForDevice() }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemUi()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemUi() {
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
+    }
+
+    /** Fixed color scale. One step is one degree in the unit shown on screen. */
+    private fun nudgeScale(min: Boolean, dir: Int) {
+        synchronized(autoLock) { autoLeft = 0 }
+        btnAuto.setText(R.string.auto)
+        val step = if (fahrenheit) 5f / 9f else 1f
+        if (min) {
+            scaleMinC = (scaleMinC + dir * step).coerceIn(-40f, scaleMaxC - step)
+        } else {
+            scaleMaxC = (scaleMaxC + dir * step).coerceIn(scaleMinC + step, 200f)
+        }
+        saveScale()
+        updateScaleLabels()
+    }
+
+    /** Set the color scale from the coldest and hottest pixels across the next 5 frames. */
+    private fun startAutoRange() {
+        synchronized(autoLock) {
+            autoLo = Float.POSITIVE_INFINITY
+            autoHi = Float.NEGATIVE_INFINITY
+            autoLeft = 5
+        }
+        btnAuto.text = "5"
+    }
+
+    private fun noteAuto(minC: Float, maxC: Float) {
+        val span = synchronized(autoLock) {
+            if (autoLeft <= 0) return
+            if (minC < autoLo) autoLo = minC
+            if (maxC > autoHi) autoHi = maxC
+            autoLeft--
+            val left = autoLeft
+            if (left > 0) {
+                runOnUiThread { btnAuto.text = left.toString() }
+                null
+            } else {
+                autoLo to autoHi
+            }
+        } ?: return
+        var (lo, hi) = span
+        if (!lo.isFinite() || !hi.isFinite()) {
+            runOnUiThread { btnAuto.setText(R.string.auto) }
+            return
+        }
+        if (hi - lo < 0.5f) {
+            val mid = (lo + hi) / 2f
+            lo = mid - 0.25f
+            hi = mid + 0.25f
+        }
+        scaleMinC = lo.coerceIn(-40f, 199f)
+        scaleMaxC = hi.coerceIn(scaleMinC + 0.05f, 200f)
+        runOnUiThread {
+            saveScale()
+            updateScaleLabels()
+            btnAuto.setText(R.string.auto)
+        }
+    }
+
+    private fun saveScale() {
+        getPreferences(MODE_PRIVATE).edit()
+            .putFloat("scaleMinC", scaleMinC)
+            .putFloat("scaleMaxC", scaleMaxC)
+            .apply()
+    }
+
+    private fun updateScaleLabels() {
+        scaleMinText.text = fmt(scaleMinC)
+        scaleMaxText.text = fmt(scaleMaxC)
+    }
+
+    private fun scaleIndex(celsius: Float): Int {
+        val span = (scaleMaxC - scaleMinC).coerceAtLeast(0.05f)
+        return ((celsius - scaleMinC) / span * 255f).toInt().coerceIn(0, 255)
     }
 
     private fun hasCameraPermission(): Boolean =
@@ -420,30 +534,15 @@ class MainActivity : Activity() {
             }
         }
 
-        // 2) HIKMICRO stacked layout: one block is the rendered YUY2 image
-        // (chroma byte pinned to 0x80), the other is raw thermal counts.
+        // 2) HIKMICRO stacked layout. Gray previews pin chroma at 0x80; this
+        // camera's false-color preview does not, so also accept the ffff eeee
+        // telemetry marker and a raw block whose high byte barely changes.
         if (w == 256 && h >= 384) {
-            fun chromaFrac(rowStart: Int): Double {
-                var hit = 0; var total = 0
-                var i = w * rowStart
-                val end = i + Xtherm.PIXELS
-                while (i < end) {
-                    if (((frameU16[i].toInt() shr 8) and 0xFF) == 0x80) hit++
-                    total++; i += 101
-                }
-                return hit.toDouble() / total
-            }
-            val f0 = chromaFrac(0)
-            val f1 = chromaFrac(196)
-            val rawRow = when {
-                f0 < 0.2 && f1 > 0.8 -> 0
-                f1 < 0.2 && f0 > 0.8 -> 196
-                else -> -1
-            }
+            val rawRow = HikFrame.rawRow(frameU16, w, h)
             if (rawRow >= 0) {
                 if (!radiometricSeen) {
                     radiometricSeen = true
-                    dlog("HIK layout: raw block at row $rawRow (chroma frac row0=%.2f row196=%.2f)".format(f0, f1))
+                    dlog("HIK layout: raw block at row $rawRow")
                     dumpMetaRows(w, h)
                 }
                 if (dumpRequested) {
@@ -477,15 +576,103 @@ class MainActivity : Activity() {
             }
         }
 
-        // 3) unknown — luma display + periodic stats
-        if (frameCount % 150L == 1L) logFrameStats(w, h)
+        // 3) unknown — luma display, and say why the HIK chroma test rejected it
+        val note = if (w == 256 && h >= 384) hikRejectNote(w, h) else "not a 256×≥384 stacked frame"
+        if (framesReceived == 1L || dumpRequested || frameCount % 150L == 1L) {
+            dlog("reject: $note")
+            logFrameStats(w, h)
+            if (framesReceived == 1L || dumpRequested) {
+                dumpMetaRows(w, h)
+                dlog("row 0 head: " + rowHead(0, w))
+                if (196 < h) dlog("row 196 head: " + rowHead(196, w))
+            }
+            if (dumpRequested) dumpRequested = false
+        }
         val rows = minOf(h, 192)
         ensurePixels(w * rows)
         for (i in 0 until w * rows) {
             val y = frameU16[i].toInt() and 0xFF
             pixels[i] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
         }
-        show("video ${w}x$h · frame $framesReceived · no thermal data recognized yet", "", w, rows)
+        show("video ${w}x$h · frame $framesReceived · no thermal data recognized yet", note, w, rows)
+    }
+
+    /**
+     * The HIK path accepts a frame only when one 192-row block has its high
+     * byte pinned to 0x80 (YUY2 chroma) and the other does not. This reports
+     * that fraction, the same test on the low byte, the most common high byte,
+     * and where the telemetry magic ffff eeee sits.
+     */
+    private fun hikRejectNote(w: Int, h: Int): String {
+        fun pinned(row: Int, rows: Int, high: Boolean): Double {
+            var hit = 0
+            var total = 0
+            var i = w * row
+            val end = minOf(frameU16.size, i + w * rows)
+            while (i < end) {
+                val v = frameU16[i].toInt() and 0xFFFF
+                val b = if (high) (v shr 8) and 0xFF else v and 0xFF
+                if (b == 0x80) hit++
+                total++
+                i += 101
+            }
+            return if (total == 0) 0.0 else hit.toDouble() / total
+        }
+        fun topHigh(row: Int, rows: Int): String {
+            val hist = IntArray(256)
+            var i = w * row
+            val end = minOf(frameU16.size, i + w * rows)
+            var n = 0
+            while (i < end) {
+                hist[(frameU16[i].toInt() shr 8) and 0xFF]++
+                n++
+                i += 47
+            }
+            if (n == 0) return "?"
+            var best = 0
+            for (b in 1 until 256) if (hist[b] > hist[best]) best = b
+            return "%02x@%.2f".format(best, hist[best].toDouble() / n)
+        }
+        fun span(row: Int, rows: Int): String {
+            var mn = 65535
+            var mx = 0
+            val from = row * w
+            val to = minOf(frameU16.size, (row + rows) * w)
+            for (i in from until to) {
+                val v = frameU16[i].toInt() and 0xFFFF
+                if (v < mn) mn = v
+                if (v > mx) mx = v
+            }
+            return "$mn..$mx"
+        }
+        var magic = -1
+        val limit = minOf(frameU16.size, w * h) - 1
+        var i = 0
+        while (i < limit) {
+            if ((frameU16[i].toInt() and 0xFFFF) == 0xFFFF &&
+                (frameU16[i + 1].toInt() and 0xFFFF) == 0xEEEE
+            ) {
+                magic = i
+                break
+            }
+            i++
+        }
+        val magicStr = if (magic < 0) "no ffffeeee" else "magic row ${magic / w}"
+        val row196 = if (h >= 388) 196 else -1
+        return "row0 %s hi80=%.2f lo80=%.2f top %s\nrow196 %s hi80=%.2f lo80=%.2f top %s\n%s".format(
+            span(0, 192), pinned(0, 192, true), pinned(0, 192, false), topHigh(0, 192),
+            if (row196 < 0) "n/a" else span(row196, 192),
+            if (row196 < 0) 0.0 else pinned(row196, 192, true),
+            if (row196 < 0) 0.0 else pinned(row196, 192, false),
+            if (row196 < 0) "n/a" else topHigh(row196, 192),
+            magicStr
+        )
+    }
+
+    private fun rowHead(row: Int, w: Int): String {
+        val off = row * w
+        if (off + 8 > frameU16.size) return "short"
+        return (0 until 8).joinToString(" ") { "%04x".format(frameU16[off + it].toInt() and 0xFFFF) }
     }
 
     private fun renderXtherm(meta: Xtherm.Meta, imageOff: Int) {
@@ -493,16 +680,18 @@ class MainActivity : Activity() {
             tempTable = Xtherm.tempTable(meta, false)
         }
         val table = tempTable ?: return
-        val minRaw = meta.minRaw
-        val span = (meta.maxRaw - minRaw).coerceAtLeast(1)
         ensurePixels(Xtherm.PIXELS)
         for (i in 0 until Xtherm.PIXELS) {
             val v = frameU16[imageOff + i].toInt() and 0xFFFF
-            pixels[i] = palette[((v - minRaw) * 255 / span).coerceIn(0, 255)]
+            val t = if (v < table.size) table[v] else table[table.size - 1]
+            pixels[i] = palette[scaleIndex(t)]
         }
         drawMarker(meta.minX, meta.minY, Xtherm.WIDTH, Xtherm.HEIGHT, 0xFF40A0FF.toInt())
         drawMarker(meta.maxX, meta.maxY, Xtherm.WIDTH, Xtherm.HEIGHT, 0xFFFF4040.toInt())
         drawMarker(Xtherm.WIDTH / 2, Xtherm.HEIGHT / 2, Xtherm.WIDTH, Xtherm.HEIGHT, 0xFFFFFFFF.toInt())
+        val minT = if (meta.minRaw < table.size) table[meta.minRaw] else table[table.size - 1]
+        val maxT = if (meta.maxRaw < table.size) table[meta.maxRaw] else table[table.size - 1]
+        noteAuto(minT, maxT)
         show(
             "radiometric (xtherm) · frame %d · shutter %.1f°C".format(framesReceived, meta.tempShutter),
             "▼%s  ⌖%s  ▲%s".format(fmt(table[meta.minRaw]), fmt(table[meta.centerRaw]), fmt(table[meta.maxRaw])),
@@ -527,11 +716,10 @@ class MainActivity : Activity() {
             if (v < mn) { mn = v; minI = i }
             if (v > mx) { mx = v; maxI = i }
         }
-        val span = (mx - mn).coerceAtLeast(1)
         ensurePixels(w * rows)
         for (i in 0 until w * rows) {
             val v = frameU16[offset + i].toInt() and 0xFFFF
-            pixels[i] = palette[((v - mn) * 255 / span).coerceIn(0, 255)]
+            pixels[i] = palette[scaleIndex(hikToC(v))]
         }
         val center = frameU16[offset + (rows / 2) * w + w / 2].toInt() and 0xFFFF
         if (photoRequested) {
@@ -540,6 +728,7 @@ class MainActivity : Activity() {
         drawMarker(minI % w, minI / w, w, rows, 0xFF40A0FF.toInt())
         drawMarker(maxI % w, maxI / w, w, rows, 0xFFFF4040.toInt())
         drawMarker(w / 2, rows / 2, w, rows, 0xFFFFFFFF.toInt())
+        noteAuto(hikToC(mn), hikToC(mx))
         show(
             "thermal (HIK, 2-pt cal) · frame $framesReceived · ⌖raw $center",
             "▼%s  ⌖%s  ▲%s".format(fmt(hikToC(mn)), fmt(hikToC(center)), fmt(hikToC(mx))),
@@ -560,21 +749,21 @@ class MainActivity : Activity() {
     }
 
     private fun renderK64(offset: Int, mn: Int, mx: Int, w: Int, rows: Int) {
-        val span = (mx - mn).coerceAtLeast(1)
         val n = w * rows
         var minI = 0; var maxI = 0
         ensurePixels(n)
+        fun k64(v: Int) = (v / 64.0 - 273.15).toFloat()
         for (i in 0 until n) {
             val v = frameU16[offset + i].toInt() and 0xFFFF
             if (v == mn) minI = i
             if (v == mx) maxI = i
-            pixels[i] = palette[((v - mn) * 255 / span).coerceIn(0, 255)]
+            pixels[i] = palette[scaleIndex(k64(v))]
         }
         val center = frameU16[offset + (rows / 2) * w + w / 2].toInt() and 0xFFFF
         drawMarker(minI % w, minI / w, w, rows, 0xFF40A0FF.toInt())
         drawMarker(maxI % w, maxI / w, w, rows, 0xFFFF4040.toInt())
         drawMarker(w / 2, rows / 2, w, rows, 0xFFFFFFFF.toInt())
-        fun k64(v: Int) = (v / 64.0 - 273.15).toFloat()
+        noteAuto(k64(mn), k64(mx))
         show(
             "radiometric (K/64) · frame $framesReceived",
             "▼%s  ⌖%s  ▲%s".format(fmt(k64(mn)), fmt(k64(center)), fmt(k64(mx))),
