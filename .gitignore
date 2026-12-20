@@ -1,7 +1,7 @@
 build/
 app/build/
 local.properties
-local/
+linux/toolchain/
 .gradle/
 .idea/
 *.apk
