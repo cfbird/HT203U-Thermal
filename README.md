@@ -109,6 +109,12 @@ The probe response on this device is 34 bytes: `dwMaxVideoFrameSize=200704`, `dw
 - Tap-to-measure spot meter, palettes, emissivity setting
 - In-app recalibration UI (single-point offset touch-up against a known reference)
 
+## Linux tools
+
+`linux/tools/hikcap.c` lists the camera's modes via V4L2; `hikusb.c` talks to the device directly over usbdevfs to grab a raw 256×392 frame (the kernel UVC driver binds the camera but returns EIO for YUYV 256×392). Both were used to confirm the frame layout on a second unit.
+
 ## Credits / license
 
 UVC access and radiometry are original code on Android's USB host API. The Xtherm calibration math in `Xtherm.kt` (kept for genuine Xtherm-family devices) is ported from [stawel/ht301_hacklib](https://github.com/stawel/ht301_hacklib) (GPL-3.0); this project is **GPL-3.0**.
+
+Thanks to [@fabianhu](https://github.com/fabianhu) for false-color frame detection, the landscape UI, the fixed color scale, and the Linux capture tools (PR #2).

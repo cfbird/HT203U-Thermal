@@ -8,6 +8,7 @@
     <string name="unit_c">°C</string>
     <string name="unit_f">°F</string>
     <string name="log">Log</string>
+    <string name="rotate">Rotate</string>
     <string name="photo">Photo</string>
     <string name="scale">Color scale</string>
     <string name="auto">Auto</string>

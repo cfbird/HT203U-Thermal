@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     @Volatile private var fahrenheit = false
     @Volatile private var streaming = false
     @Volatile private var dumpRequested = false
-    @Volatile private var rotation = 0 // landscape: native 256×192, no quarter turns
+    @Volatile private var rotation = 0 // quarter turns clockwise; 0 = native landscape
     @Volatile private var scaleMinC = 20f
     @Volatile private var scaleMaxC = 40f
     private val autoLock = Any()
@@ -137,8 +137,14 @@ class MainActivity : Activity() {
         btnAuto = findViewById(R.id.btnAuto)
         btnAuto.setOnClickListener { startAutoRange() }
 
+        findViewById<Button>(R.id.btnCalibrate).setOnClickListener { xuProbe() }
         findViewById<Button>(R.id.btnRange).setOnClickListener {
             dumpRequested = true
+        }
+        rotation = getPreferences(MODE_PRIVATE).getInt("rotation", 0)
+        findViewById<Button>(R.id.btnRotate).setOnClickListener {
+            rotation = (rotation + 1) % 4
+            getPreferences(MODE_PRIVATE).edit().putInt("rotation", rotation).apply()
         }
         findViewById<Button>(R.id.btnLog).setOnClickListener { showLog() }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
